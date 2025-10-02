@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Image → PDF Converter</title>
+  <link rel="icon" href="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTy3Jokd05xwSjZXnwmMzkVqIdVCciX12yP3w&s" type="image/png">
+  <style>
+    body {
+      margin:0; font-family:sans-serif; background:#0f1724; color:#e6eef6;
+      display:flex; align-items:center; justify-content:center; min-height:100vh;
+      padding:20px;
+    }
+    .app {
+      max-width:900px; width:100%; background:#0b1220; padding:20px; border-radius:12px;
+      box-shadow:0 8px 30px rgba(0,0,0,0.4);
+    }
+    h1 {margin:0 0 8px; font-size:20px}
+    p.lead {margin:0 0 16px; color:#9aa4b2; font-size:13px}
+    .controls {display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px}
+    .controls select,.controls input[type=number],.btn {
+      padding:6px 10px; border-radius:6px; border:1px solid #444; background:#1a2335; color:#fff;
+    }
+    .btn {cursor:pointer}
+    .btn.primary {background:#06b6d4; border:none; color:#022; font-weight:bold}
+    .drop {
+      border:2px dashed #444; border-radius:8px; padding:20px; text-align:center;
+      color:#9aa4b2; margin-bottom:16px;
+    }
+    .drop.dragover {border-color:#06b6d4; background:rgba(6,182,212,0.1);}
+    .thumbs {display:flex; flex-wrap:wrap; gap:12px}
+    .thumb {
+      width:120px; background:#1a2335; border-radius:8px; padding:8px;
+      display:flex; flex-direction:column; align-items:center; position:relative;
+    }
+    .thumb img {max-width:100%; height:80px; object-fit:cover; border-radius:6px}
+    .thumb .filename {font-size:12px; color:#9aa4b2; margin-top:6px; text-align:center; word-break:break-word}
+    .thumb .remove {
+      position:absolute; right:6px; top:6px; background:rgba(0,0,0,0.5);
+      border:none; border-radius:50%; width:20px; height:20px; color:#fff; cursor:pointer;
+    }
+    .thumb.dragging {opacity:0.4}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Image → PDF Converter</h1>
+    <p class="lead">Convert images to a single PDF in your browser. Reorder pages by dragging thumbnails.</p>
+
+    <div class="controls">
+      <label>Page size:
+        <select id="pageSize">
+          <option value="a4">A4</option>
+          <option value="letter">Letter</option>
+          <option value="auto" selected>Auto (image size)</option>
+        </select>
+      </label>
+      <label>Orientation:
+        <select id="orientation">
+          <option value="portrait">Portrait</option>
+          <option value="landscape">Landscape</option>
+        </select>
+      </label>
+      <label>Margins (mm):
+        <input id="margins" type="number" min="0" max="50" value="8" />
+      </label>
+      <button id="addBtn" class="btn">Add images</button>
+      <input id="fileInput" type="file" accept="image/*" multiple style="display:none" />
+      <button id="generateBtn" class="btn primary">Create PDF</button>
+    </div>
+
+    <div id="drop" class="drop">Drop images here or click "Add images"</div>
+    <div id="thumbs" class="thumbs"></div>
+  </div>
+
+  <!-- jsPDF -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <script>
+    const { jsPDF } = window.jspdf;
+
+    const drop = document.getElementById("drop");
+    const fileInput = document.getElementById("fileInput");
+    const addBtn = document.getElementById("addBtn");
+    const thumbs = document.getElementById("thumbs");
+    const generateBtn = document.getElementById("generateBtn");
+    const pageSizeSelect = document.getElementById("pageSize");
+    const orientationSelect = document.getElementById("orientation");
+    const marginsInput = document.getElementById("margins");
+
+    let images = [];
+
+    addBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", e => handleFiles(e.target.files));
+
+    ["dragenter","dragover"].forEach(ev =>
+      drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("dragover"); })
+    );
+    ["dragleave","drop"].forEach(ev =>
+      drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("dragover"); })
+    );
+
+    drop.addEventListener("drop", e => {
+      if (e.dataTransfer?.files) handleFiles(e.dataTransfer.files);
+    });
+
+    function handleFiles(fileList) {
+      const files = Array.from(fileList).filter(f => f.type.startsWith("image/"));
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = ev => {
+          const url = ev.target.result;
+          const img = new Image();
+          img.onload = () => {
+            images.push({file, url, img});
+            renderThumbs();
+          };
+          img.src = url;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function renderThumbs() {
+      thumbs.innerHTML = "";
+      images.forEach((it, idx) => {
+        const t = document.createElement("div");
+        t.className = "thumb";
+        t.draggable = true;
+        t.dataset.index = idx;
+
+        const rm = document.createElement("button");
+        rm.className = "remove";
+        rm.innerHTML = "×";
+        rm.onclick = () => { images.splice(idx,1); renderThumbs(); };
+
+        const imgEl = document.createElement("img");
+        imgEl.src = it.url;
+
+        const fn = document.createElement("div");
+        fn.className = "filename";
+        fn.textContent = it.file.name;
+
+        t.append(rm, imgEl, fn);
+        thumbs.appendChild(t);
+
+        // Drag events
+        t.addEventListener("dragstart", e => {
+          t.classList.add("dragging");
+          e.dataTransfer.setData("text/plain", idx);
+        });
+        t.addEventListener("dragend", () => t.classList.remove("dragging"));
+        t.addEventListener("dragover", e => e.preventDefault());
+        t.addEventListener("drop", e => {
+          e.preventDefault();
+          const from = +e.dataTransfer.getData("text/plain");
+          const to = +t.dataset.index;
+          if(from!==to){
+            const item = images.splice(from,1)[0];
+            images.splice(to,0,item);
+            renderThumbs();
+          }
+        });
+      });
+    }
+
+    generateBtn.addEventListener("click", () => {
+      if(images.length===0){ alert("Please add images first."); return; }
+      const pageSize = pageSizeSelect.value;
+      const orientation = orientationSelect.value;
+      const margins = +marginsInput.value || 0;
+      const doc = new jsPDF({unit:"mm", format:(pageSize==="auto"?"a4":pageSize), orientation});
+
+      images.forEach((imgObj,i) => {
+        let pageW=210, pageH=297; // defaults A4
+        if(pageSize==="letter"){ pageW=216; pageH=279; }
+        if(pageSize==="auto"){
+          pageW=(imgObj.img.naturalWidth/96)*25.4;
+          pageH=(imgObj.img.naturalHeight/96)*25.4;
+        }
+        if(orientation==="landscape") [pageW,pageH]=[pageH,pageW];
+
+        const usableW=pageW-2*margins, usableH=pageH-2*margins;
+        let w=(imgObj.img.naturalWidth/96)*25.4, h=(imgObj.img.naturalHeight/96)*25.4;
+        const scale=Math.min(usableW/w, usableH/h,1);
+        w*=scale; h*=scale;
+        const x=(pageW-w)/2, y=(pageH-h)/2;
+
+        const canvas=document.createElement("canvas");
+        canvas.width=imgObj.img.naturalWidth;
+        canvas.height=imgObj.img.naturalHeight;
+        canvas.getContext("2d").drawImage(imgObj.img,0,0);
+        const dataUrl=canvas.toDataURL("image/jpeg",0.95);
+
+        if(i>0) doc.addPage([pageW,pageH],orientation);
+        doc.addImage(dataUrl,"JPEG",x,y,w,h);
+      });
+
+      doc.save("images.pdf");
+    });
+  </script>
+</body>
+</html>
